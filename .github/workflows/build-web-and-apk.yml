@@ -1,0 +1,118 @@
+name: Build Football Web Game and Android APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "workspace-01a21d82-d0fd-7819-8f05-0fc703b4c18d.zip"
+      - ".github/workflows/build-web-and-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cora-football-build
+  cancel-in-progress: false
+
+jobs:
+  deploy-web:
+    name: Build and deploy website
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Extract game project
+        run: |
+          set -e
+          test -f workspace-01a21d82-d0fd-7819-8f05-0fc703b4c18d.zip
+          mkdir -p extracted
+          unzip -q workspace-01a21d82-d0fd-7819-8f05-0fc703b4c18d.zip -d extracted
+          test -f extracted/football-game/index.html
+          test -f extracted/football-game/js/game.js
+          mkdir -p _site
+          cp -a extracted/football-game/. _site/
+          touch _site/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload website
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+  build-android:
+    name: Build installable Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Extract game project
+        run: |
+          set -e
+          mkdir -p extracted
+          unzip -q workspace-01a21d82-d0fd-7819-8f05-0fc703b4c18d.zip -d extracted
+          test -f extracted/football-game/index.html
+          test -f extracted/football-game/android/capacitor.config.json
+          test -f extracted/football-game/android/package.json
+
+      - name: Install Capacitor and generate Android project
+        working-directory: extracted/football-game/android
+        run: |
+          set -e
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: extracted/football-game/android/android
+        run: |
+          set -e
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK
+        run: |
+          set -e
+          APK="extracted/football-game/android/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          mkdir -p release
+          cp "$APK" release/Cora-Football-debug.apk
+          ls -lh release/Cora-Football-debug.apk
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cora-Football-Android-APK
+          path: release/Cora-Football-debug.apk
+          if-no-files-found: error
+          retention-days: 30
